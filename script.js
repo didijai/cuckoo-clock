@@ -277,6 +277,22 @@ let busRoutes = loadBusRoutes(); // current shortcut list [{label,url}]
 // ===== All Settings Persistence =====
 const SETTINGS_STORAGE_KEY = 'clock.settings';
 
+// Google Apps Script broker (same deployment as media.js). Used for
+// per-account settings backup/restore. Sessions live in localStorage
+// under gallery_session (shared with the Media gallery).
+const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbz9f_ZrE3PKRJNMKnfu_HyaECOYwgRo3TgzgwKHmu8glQGPcJa0kz3GG6-2IT3pL96A/exec';
+async function scriptApi(body) {
+    const r = await fetch(APPS_SCRIPT_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(body || {})
+    });
+    return await r.json();
+}
+function getGallerySession() {
+    try { return localStorage.getItem('gallery_session') || ''; } catch (e) { return ''; }
+}
+
 function loadSettings() {
     try {
         const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
@@ -376,6 +392,11 @@ const busRouteFormError = document.getElementById('busRouteFormError');
 const busRouteCancelBtn = document.getElementById('busRouteCancelBtn');
 const busRouteSaveBtn = document.getElementById('busRouteSaveBtn');
 
+// Backup & Restore Settings (per account on script.google.com)
+const backupSettingsBtn = document.getElementById('backupSettingsBtn');
+const restoreSettingsBtn = document.getElementById('restoreSettingsBtn');
+const backupStatus = document.getElementById('backupStatus');
+
 // Modal Elements
 const controlModal = document.getElementById('controlModal');
 const openSettingsBtn = document.getElementById('openSettingsBtn');
@@ -393,7 +414,75 @@ const chainRight = document.getElementById('chainRight');
 // Modal Handlers
 openSettingsBtn.addEventListener('click', () => {
     controlModal.classList.remove('hidden-modal');
+    refreshBackupAuthState();
 });
+
+function setBackupButtonsEnabled(enabled) {
+    [backupSettingsBtn, restoreSettingsBtn].forEach((btn) => {
+        if (!btn) return;
+        btn.disabled = !enabled;
+        btn.classList.toggle('opacity-40', !enabled);
+        btn.classList.toggle('cursor-not-allowed', !enabled);
+    });
+}
+
+async function refreshBackupAuthState() {
+    const sess = getGallerySession();
+    if (!sess) { setBackupButtonsEnabled(false); return; }
+    try {
+        const data = await scriptApi({ action: 'token', session: sess });
+        setBackupButtonsEnabled(!data || !data.error);
+    } catch (e) {
+        setBackupButtonsEnabled(false);
+    }
+}
+
+async function backupSettingsToCloud() {
+    const sess = getGallerySession();
+    if (!sess) { if (backupStatus) backupStatus.textContent = 'No valid session.'; return; }
+    if (backupStatus) backupStatus.textContent = 'Backing up…';
+    try {
+        saveSettings();
+        const settings = loadSettings();
+        const data = await scriptApi({ action: 'backupSettings', session: sess, settings: settings });
+        if (data && data.error) {
+            if (backupStatus) backupStatus.textContent = 'Backup failed: ' + data.error;
+            await refreshBackupAuthState();
+            return;
+        }
+        if (backupStatus) backupStatus.textContent = 'Backed up at ' + new Date().toLocaleTimeString();
+    } catch (e) {
+        if (backupStatus) backupStatus.textContent = 'Backup failed: ' + (e && e.message ? e.message : e);
+    }
+    await refreshBackupAuthState();
+}
+
+async function restoreSettingsFromCloud() {
+    const sess = getGallerySession();
+    if (!sess) { if (backupStatus) backupStatus.textContent = 'No valid session.'; return; }
+    if (backupStatus) backupStatus.textContent = 'Restoring…';
+    try {
+        const data = await scriptApi({ action: 'restoreSettings', session: sess });
+        if (data && data.error) {
+            if (backupStatus) backupStatus.textContent = 'Restore failed: ' + data.error;
+            await refreshBackupAuthState();
+            return;
+        }
+        if (!data || !data.settings || typeof data.settings !== 'object') {
+            if (backupStatus) backupStatus.textContent = 'Restore failed: bad payload';
+            return;
+        }
+        try { localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(data.settings)); } catch (e) {}
+        if (backupStatus) backupStatus.textContent = 'Restored — reloading…';
+        setTimeout(() => { try { location.reload(); } catch (e) {} }, 600);
+    } catch (e) {
+        if (backupStatus) backupStatus.textContent = 'Restore failed: ' + (e && e.message ? e.message : e);
+    }
+    await refreshBackupAuthState();
+}
+
+if (backupSettingsBtn) backupSettingsBtn.addEventListener('click', backupSettingsToCloud);
+if (restoreSettingsBtn) restoreSettingsBtn.addEventListener('click', restoreSettingsFromCloud);
 closeSettingsBtn.addEventListener('click', () => {
     controlModal.classList.add('hidden-modal');
 });
@@ -772,6 +861,7 @@ window.addEventListener('message', (e) => {
     }
     if (e.data && e.data.type === 'media-auth-status') {
         syncMediaAuthUI(!!e.data.signedIn, e.data.statusText || '');
+        refreshBackupAuthState();
     }
 });
 
@@ -1536,6 +1626,7 @@ if (mediaPanelEnabled) {
 syncMediaHighlight();
 syncMediaRotateUI();
 syncMediaAuthUI(false, 'not signed in');
+refreshBackupAuthState();
 syncTTSStateFromMode();
 syncTTSModeButtons();
 

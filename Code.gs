@@ -74,6 +74,8 @@ function handle(p) {
     if (action === 'session') return actionSession(p);
     if (action === 'token') return actionToken(p);
     if (action === 'logout') return actionLogout(p);
+    if (action === 'backupSettings' || action === 'backup') return actionBackupSettings(p);
+    if (action === 'restoreSettings' || action === 'restore') return actionRestoreSettings(p);
     return out(p, { error: 'unknown action' });
   } catch (err) {
     return out(p, { error: String(err) });
@@ -121,6 +123,40 @@ function actionToken(p) {
   if (!d.access_token) return out(p, { error: 'no access_token in SA response' });
   try { cache.put('sa_access', d.access_token, 3300); } catch (err) {}
   return out(p, { access_token: d.access_token, expires_in: d.expires_in || 3600 });
+}
+
+// Per-account settings backup stored in Script Properties as JSON.
+// Keyed by the verified session email so each allowlisted user has
+// their own slot. Manual only: nothing auto-writes or auto-restores.
+function actionBackupSettings(p) {
+  const email = checkSession(p.session || '');
+  if (!email) return out(p, { error: 'unauthorized' });
+  let settings = p.settings;
+  if (typeof settings === 'string') {
+    try { settings = JSON.parse(settings); } catch (err) { settings = null; }
+  }
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
+    return out(p, { error: 'missing settings' });
+  }
+  const key = 'settings_' + String(email).toLowerCase();
+  try {
+    PropertiesService.getScriptProperties().setProperty(key, JSON.stringify(settings));
+  } catch (err) {
+    return out(p, { error: 'store failed: ' + String(err) });
+  }
+  return out(p, { ok: true, email: email, savedAt: new Date().toISOString() });
+}
+
+function actionRestoreSettings(p) {
+  const email = checkSession(p.session || '');
+  if (!email) return out(p, { error: 'unauthorized' });
+  const key = 'settings_' + String(email).toLowerCase();
+  const raw = PropertiesService.getScriptProperties().getProperty(key);
+  if (!raw) return out(p, { error: 'no backup' });
+  let settings;
+  try { settings = JSON.parse(raw); }
+  catch (err) { return out(p, { error: 'corrupt backup' }); }
+  return out(p, { ok: true, email: email, settings: settings });
 }
 
 function actionLogout(p) {

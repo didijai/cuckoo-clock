@@ -1061,6 +1061,27 @@
                             class="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 active:scale-95 text-slate-950 font-bold text-xs rounded-lg transition">Save</button>
                     </div>
                 </div>
+
+                <!-- Backup & Restore Settings (per account on script.google.com) -->
+                <div class="space-y-3 border-t border-slate-800 pt-3">
+                    <div class="flex items-center justify-between text-sm">
+                        <div class="flex flex-col">
+                            <span class="text-slate-300 font-medium">Backup &amp; Restore Settings</span>
+                            <span class="text-[10px] text-slate-500">Stored per account on script.google.com (manual)</span>
+                        </div>
+                    </div>
+                    <div class="flex gap-2">
+                        <button id="backupSettingsBtn" type="button" disabled
+                            class="flex-1 px-3 py-2 bg-amber-600 hover:bg-amber-500 active:scale-95 text-slate-950 font-bold text-xs rounded-xl transition disabled:opacity-40 disabled:cursor-not-allowed">
+                            Backup to Cloud
+                        </button>
+                        <button id="restoreSettingsBtn" type="button" disabled
+                            class="flex-1 px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs rounded-xl transition border border-slate-700 disabled:opacity-40 disabled:cursor-not-allowed">
+                            Restore from Cloud
+                        </button>
+                    </div>
+                    <p id="backupStatus" class="text-[10px] text-slate-500"></p>
+                </div>
             </div>
 
         </div>

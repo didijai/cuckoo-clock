@@ -53,7 +53,7 @@
     // Owner-token broker. Same deployment as index-poc.html. CLIENT_ID +
     // FOLDER_ID are NOT hardcoded here — they load via action=config so a
     // rotated client ID in Script Properties is picked up automatically.
-    const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbz9f_ZrE3PKRJNMKnfu_HyaECOYwgRo3TgzgwKHmu8glQGPcJa0kz3GG6-2IT3pL96A/exec';
+    const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbw2y1E0CXpoD9UDOuNMWS9m41LK8GwwERc9Olijd0hn6ff_222sD-qs1bKN0_BI2UR5kQ/exec';
     const LS_SESS = 'gallery_session';
     const LS_EMAIL = 'gallery_email';
     const broker = { clientId: '', folderId: '', ready: false };

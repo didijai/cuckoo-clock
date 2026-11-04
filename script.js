@@ -280,7 +280,7 @@ const SETTINGS_STORAGE_KEY = 'clock.settings';
 // Google Apps Script broker (same deployment as media.js). Used for
 // per-account settings backup/restore. Sessions live in localStorage
 // under gallery_session (shared with the Media gallery).
-const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbz9f_ZrE3PKRJNMKnfu_HyaECOYwgRo3TgzgwKHmu8glQGPcJa0kz3GG6-2IT3pL96A/exec';
+const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbw2y1E0CXpoD9UDOuNMWS9m41LK8GwwERc9Olijd0hn6ff_222sD-qs1bKN0_BI2UR5kQ/exec';
 async function scriptApi(body) {
     const r = await fetch(APPS_SCRIPT_URL, {
         method: 'POST',

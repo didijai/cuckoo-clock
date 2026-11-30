@@ -245,19 +245,23 @@ let currentBusUrl = BUS_HOME_URL; // last URL loaded into the embed
 let activeRouteUrl = null; // shortcut currently highlighted, if any
 let editingRouteIndex = -1; // -1 = adding a new route, >= 0 = editing
 
+// Validate a shortcut array from localStorage or a cloud backup.
+// Malformed entries are dropped so corrupt data can never break the page.
+function normalizeBusRoutes(value) {
+    if (!Array.isArray(value)) return [];
+    return value
+        .filter((r) => r && typeof r.label === 'string' && typeof r.url === 'string'
+            && r.label.trim() && /^https?:\/\//i.test(r.url.trim()))
+        .map((r) => ({ label: r.label.trim(), url: r.url.trim() }));
+}
+
 // Read the shortcut list from localStorage. Starts empty when
-// nothing (valid) is stored; malformed entries are dropped so
-// corrupt storage can never break the page.
+// nothing (valid) is stored.
 function loadBusRoutes() {
     try {
         const raw = localStorage.getItem(BUS_ROUTES_STORAGE_KEY);
         if (!raw) return [];
-        const parsed = JSON.parse(raw);
-        if (!Array.isArray(parsed)) return [];
-        return parsed
-            .filter((r) => r && typeof r.label === 'string' && typeof r.url === 'string'
-                && r.label.trim() && /^https?:\/\//i.test(r.url.trim()))
-            .map((r) => ({ label: r.label.trim(), url: r.url.trim() }));
+        return normalizeBusRoutes(JSON.parse(raw));
     } catch (err) {
         return [];
     }
@@ -321,6 +325,7 @@ function saveSettings() {
             speedMultiplier,
             currentBusUrl,
             activeRouteUrl,
+            busRoutes,
             isPM,
             hourSlider: parseInt(hourSlider.value, 10),
             volume: parseInt(volumeSlider.value, 10),
@@ -511,6 +516,15 @@ async function restoreSettingsFromCloud() {
         if (!data || !data.settings || typeof data.settings !== 'object') {
             if (backupStatus) backupStatus.textContent = 'Restore failed: bad payload';
             return;
+        }
+        // Shortcuts live in their own localStorage key. Restore them only
+        // when the backup contains a list, so older backups leave the
+        // current device's shortcuts untouched.
+        if (Array.isArray(data.settings.busRoutes)) {
+            try {
+                localStorage.setItem(BUS_ROUTES_STORAGE_KEY,
+                    JSON.stringify(normalizeBusRoutes(data.settings.busRoutes)));
+            } catch (e) {}
         }
         try { localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(data.settings)); } catch (e) {}
         if (backupStatus) backupStatus.textContent = 'Restored — reloading…';

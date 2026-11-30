@@ -372,6 +372,46 @@ const mediaRotateVal = document.getElementById('mediaRotateVal');
 // Auth state mirror: the gallery iframe owns sign in/out; the parent only
 // toggles the docked panel header Sign Out button next to pop-out.
 const mediaPanelSignOutBtn = document.getElementById('mediaPanelSignOutBtn');
+
+// Legacy redirect sign-in: the ID token returns here in the URL fragment.
+// Validate state/nonce, then hand the token to the media iframe via sessionStorage.
+function idTokenHasNonce(idToken, expected) {
+    try {
+        const segment = idToken.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+        const bytes = Uint8Array.from(atob(segment), (c) => c.charCodeAt(0));
+        return JSON.parse(new TextDecoder().decode(bytes)).nonce === expected;
+    } catch (e) { return false; }
+}
+
+function handleGoogleRedirectReturn() {
+    const hash = location.hash.slice(1);
+    if (!hash) return false;
+    const params = new URLSearchParams(hash);
+    const error = params.get('error');
+    const idToken = params.get('id_token');
+    const state = params.get('state');
+    try { history.replaceState(null, '', location.pathname + location.search); }
+    catch (e) { location.hash = ''; }
+    if (error || !idToken) {
+        console.warn('[Auth] Google sign-in failed:', error || 'no id_token');
+        return true;
+    }
+    if (state !== sessionStorage.getItem('clock.oauth.state')) {
+        console.warn('[Auth] Google redirect state mismatch');
+        return true;
+    }
+    sessionStorage.removeItem('clock.oauth.state');
+    const nonce = sessionStorage.getItem('clock.oauth.nonce');
+    sessionStorage.removeItem('clock.oauth.nonce');
+    if (nonce && !idTokenHasNonce(idToken, nonce)) {
+        console.warn('[Auth] Google redirect nonce mismatch');
+        return true;
+    }
+    sessionStorage.setItem('clock.media.pendingIdToken', idToken);
+    setTimeout(() => { try { showMediaPanel(); } catch (e) {} }, 0);
+    return true;
+}
+handleGoogleRedirectReturn();
 // Unified TTS mode buttons (2x2 grid). Legacy `ttsToggle` / `ttsEngine*Btn`
 // IDs no longer exist in the markup; lookups are guarded so old cached
 // pages don't throw.

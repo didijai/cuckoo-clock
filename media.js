@@ -10,8 +10,8 @@
    Auth: Owner-token broker (proven in index-poc.html + Code.gs).
    - No CLIENT_ID / FOLDER_ID / OAuth scope in this repo. Both load from
      the Apps Script via action=config (public bootstrap).
-   - Standard GIS "Sign In with Google" button (renderButton). The
-     one-time ID token goes to the Script (action=session). Script verifies
+   - Legacy redirect sign-in (response_type=id_token). The one-time ID token
+     goes to the Script (action=session). Script verifies
      aud/expiry/email_verified + ALLOWLIST, returns a permanent opaque
      session stored in localStorage (gallery_session + gallery_email).
    - Script mints short folder-scoped SA access_tokens (action=token,
@@ -43,8 +43,7 @@
     - Popup mode: opened standalone as media.html?popup=1 (panel header
       "Open in New Tab" / header pop-out button, same pattern as the bus
       schedule panel). body.popup widens the layout (fluid auto-fill grid,
-      taller stage) and the header owns the GIS Sign In button, since no
-      Settings parent exists to drive auth via postMessage. Session in
+      header owns the Sign In there, so the inline duplicate stays hidden.
       localStorage is shared, so signing in once signs in both modes.
     ========================================================================== */
 (function () {
@@ -57,6 +56,10 @@
     const LS_SESS = 'gallery_session';
     const LS_EMAIL = 'gallery_email';
     const broker = { clientId: '', folderId: '', ready: false };
+
+    const LS_PENDING_ID = 'clock.media.pendingIdToken';
+    const OAUTH_STATE_KEY = 'clock.oauth.state';
+    const OAUTH_NONCE_KEY = 'clock.oauth.nonce';
     let saToken = null; // NEVER localStorage — memory only
 
     // Rotation interval is owned by the parent Settings page, but keep a
@@ -101,6 +104,25 @@
     const $ = (id) => document.getElementById(id);
     const getSess = () => { try { return localStorage.getItem(LS_SESS) || ''; } catch (e) { return ''; } };
     const getEmail = () => { try { return localStorage.getItem(LS_EMAIL) || ''; } catch (e) { return ''; } };
+
+    function randomString() {
+        try {
+            if (crypto.randomUUID) return crypto.randomUUID();
+        } catch (e) {}
+        const bytes = new Uint8Array(16);
+        try { crypto.getRandomValues(bytes); }
+        catch (e) { for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256); }
+        return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    }
+
+    function directoryUrl() {
+        return location.origin + location.pathname.replace(/[^/]*$/, '');
+    }
+
+    function clearHash() {
+        try { history.replaceState(null, '', location.pathname + location.search); }
+        catch (e) { location.hash = ''; }
+    }
 
     function sleep(ms) {
         return new Promise(function (resolve) { setTimeout(resolve, ms); });
@@ -155,7 +177,7 @@
         const dot = $('authDot'), status = $('authStatus');
         if (dot) dot.classList.toggle('signed', !!signedIn);
         if (status) status.textContent = statusText || (signedIn ? 'Signed in' : 'Not signed in');
-        paintGisVisibility(!!signedIn);
+        paintAuthVisibility(!!signedIn);
         // Mirror the state to the parent Settings panel (no-op standalone).
         try {
             if (window.parent && window.parent !== window) {
@@ -169,15 +191,13 @@
         } catch (e) {}
     }
 
-    // Standard Google Sign In buttons (header popup + inline both modes)
-    // = Sign In; header authBtn = Sign Out only. The rendered button is
-    // required — prompt() alone is suppressed after sign-out/cooldown.
-    function paintGisVisibility(signedIn) {
-        const s1 = $('g_id_signin'), row = $('signinRow'), s2 = $('g_id_signin_body');
-        const authBtn = $('authBtn');
-        if (s1) s1.style.display = signedIn ? 'none' : '';
+    // One sign-in button in each mode (header popup + inline docked).
+    function paintAuthVisibility(signedIn) {
+        const signIn = $('signInBtn'), signInBody = $('signInBtnBody');
+        const row = $('signinRow'), authBtn = $('authBtn');
+        if (signIn) signIn.style.display = signedIn ? 'none' : '';
+        if (signInBody) signInBody.style.display = signedIn ? 'none' : '';
         if (row) row.style.display = signedIn ? 'none' : 'flex';
-        if (s2) s2.style.display = signedIn ? 'none' : '';
         if (authBtn) {
             authBtn.style.display = signedIn ? '' : 'none';
             authBtn.textContent = 'Sign Out';
@@ -194,11 +214,6 @@
         const s = getSess();
         if (s) { try { await scriptApi({ action: 'logout', session: s }); } catch (e) {} }
         clearSessionLocal();
-        try {
-            if (window.google && google.accounts && google.accounts.id) {
-                try { google.accounts.id.disableAutoSelect(); } catch (e) {}
-            }
-        } catch (e) {}
         stopPlayback();
         files = [];
         currentIndex = 0;
@@ -208,15 +223,13 @@
         syncControls();
         updateFooter();
         renderBrowse();
-        initGis();
     }
 
-    // GIS ID credential -> permanent broker session (POC flow).
-    // REUSE-FIRST: GIS auto_select fires on EVERY page load, even when we
-    // already hold a valid sess in localStorage. Minting unconditionally
-    // here is what leaks one orphaned sess_* per reload. If we already
-    // have one, validate it (one cheap action=token) and keep it.
-    async function onGoogleCredential(resp) {
+    // ID token -> permanent broker session (legacy redirect flow).
+    // REUSE-FIRST: never mint a new session when we already hold a valid
+    // sess in localStorage. Validate the old one first; only mint a fresh
+    // session when it is dead or missing.
+    async function exchangeIdToken(idToken) {
         const existing = getSess();
         if (existing) {
             try {
@@ -240,7 +253,7 @@
         }
         setAuthUI(false, 'Verifying …');
         try {
-            const data = await scriptApi({ action: 'session', id_token: resp.credential });
+            const data = await scriptApi({ action: 'session', id_token: idToken });
             if (data.error) { setAuthUI(false, 'Denied: ' + data.error); return; }
             try {
                 localStorage.setItem(LS_SESS, data.session);
@@ -254,55 +267,77 @@
         }
     }
 
-    function initGis() {
-        if (!broker.ready) return;
-        if (!window.google || !google.accounts || !google.accounts.id) {
-            setTimeout(initGis, 200);
-            return;
-        }
-        try {
-            google.accounts.id.initialize({
-                client_id: broker.clientId,
-                callback: onGoogleCredential,
-                auto_select: true,
-            });
-        } catch (e) { /* already initialized */ }
-        // Standard Google buttons (HEAD-proven options that render the full
-        // "Sign in with Google" text — no width/type overrides).
-        ['g_id_signin', 'g_id_signin_body'].forEach(function (id) {
-            const host = $(id);
-            if (!host) return;
-            try {
-                host.innerHTML = '';
-                google.accounts.id.renderButton(host, { theme: 'filled_black', size: 'medium' });
-            } catch (e) {}
+    // Legacy OIDC redirect sign-in: no popup, no GIS library. The ID token
+    // comes back in the URL fragment and is exchanged for a broker session.
+    function startRedirectSignIn() {
+        if (!broker.ready) { setAuthUI(false, 'Backend still loading… try again'); return; }
+        const state = randomString();
+        const nonce = randomString();
+        sessionStorage.setItem(OAUTH_STATE_KEY, state);
+        sessionStorage.setItem(OAUTH_NONCE_KEY, nonce);
+        const params = new URLSearchParams({
+            client_id: broker.clientId,
+            redirect_uri: directoryUrl(),
+            response_type: 'id_token',
+            response_mode: 'fragment',
+            scope: 'openid email profile',
+            state: state,
+            nonce: nonce
         });
-        paintGisVisibility(!!getSess());
-        // Reuse-first: with a sess in localStorage there is nothing to
-        // restore via Google — bootBroker() already loadLibrary()s behind
-        // it. Calling prompt() here would fire onGoogleCredential via
-        // auto_select and mint a duplicate sess_* for no reason. Only
-        // prompt when we actually lack a session.
-        // Silent restore for returning Google sessions; broker session covers
-        // everyone else (permanent, no click needed).
-        if (!getSess()) {
-            try { google.accounts.id.prompt(); } catch (e) {}
+        const url = 'https://accounts.google.com/o/oauth2/v2/auth?' + params.toString();
+        try { window.top.location.assign(url); }
+        catch (e) { location.assign(url); }
+    }
+
+    function idTokenHasNonce(idToken, expected) {
+        try {
+            const segment = idToken.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+            const bytes = Uint8Array.from(atob(segment), (c) => c.charCodeAt(0));
+            return JSON.parse(new TextDecoder().decode(bytes)).nonce === expected;
+        } catch (e) {
+            return false;
         }
     }
 
-    // Sign In entry (docked header button via postMessage, or taps):
-    // session stays permanent, so with a session this just reloads.
-    // Without one, direct the user to the real GIS button (prompt() is
-    // only a best-effort supplement — suppressed after sign-out/cooldown).
-    function requestSignIn() {
-        if (!broker.ready) { setAuthUI(false, 'Backend still loading… try again'); return; }
-        if (getSess()) { loadLibrary(); return; }
-        setAuthUI(false, 'Sign-in needed — ' + signinHint());
-        try { google.accounts.id.prompt(); } catch (e) {}
-        const inline = $('signinRow');
-        if (inline) {
-            try { inline.scrollIntoView({ block: 'nearest' }); } catch (e) {}
+    // Returns true when a sign-in response was consumed, even on failure,
+    // so boot does not overwrite the status message we just set.
+    async function consumeRedirectToken() {
+        if (location.hash && location.hash !== '#') {
+            const params = new URLSearchParams(location.hash.slice(1));
+            clearHash();
+            const error = params.get('error');
+            if (error) {
+                setAuthUI(false, 'Google sign-in failed — ' + (params.get('error_description') || error));
+                return true;
+            }
+            const idToken = params.get('id_token');
+            const state = params.get('state');
+            if (!idToken || state !== sessionStorage.getItem(OAUTH_STATE_KEY)) {
+                setAuthUI(false, 'Sign-in failed — invalid redirect');
+                return true;
+            }
+            sessionStorage.removeItem(OAUTH_STATE_KEY);
+            const nonce = sessionStorage.getItem(OAUTH_NONCE_KEY);
+            sessionStorage.removeItem(OAUTH_NONCE_KEY);
+            if (nonce && !idTokenHasNonce(idToken, nonce)) {
+                setAuthUI(false, 'Sign-in failed — nonce mismatch');
+                return true;
+            }
+            await exchangeIdToken(idToken);
+            return true;
         }
+        // Embedded iframe: the parent validated state/nonce and stored the token.
+        const pending = sessionStorage.getItem(LS_PENDING_ID);
+        if (!pending) return false;
+        sessionStorage.removeItem(LS_PENDING_ID);
+        await exchangeIdToken(pending);
+        return true;
+    }
+
+    // Sign In entry (header/inline buttons, Settings command, refresh).
+    // Full-page redirect, so it works in browsers that cannot do the GIS popup.
+    function requestSignIn() {
+        startRedirectSignIn();
     }
 
     /* ---------------- Drive listing -------------------------------------- */
@@ -1113,6 +1148,10 @@
             syncControls();
             renderBrowse();
             updateFooter();
+            ['signInBtn', 'signInBtnBody'].forEach(function (id) {
+                const btn = $(id);
+                if (btn) btn.addEventListener('click', startRedirectSignIn);
+            });
             queryParentConfig();
         }
         async function bootBroker() {
@@ -1126,7 +1165,7 @@
                 renderEmpty('Backend not configured.<br>Set CFG_CLIENT_ID / CFG_FOLDER_ID in Script Properties.');
                 return;
             }
-            initGis();
+            if (await consumeRedirectToken()) return;
             if (getSess()) {
                 const email = getEmail();
                 setAuthUI(true, 'Signed in (restored)' + (email ? ' · ' + email : ''));

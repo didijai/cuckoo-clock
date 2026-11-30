@@ -17,7 +17,6 @@
           the layout (fluid browse grid, taller stage). -->
     <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700;900&family=Inter:wght@300;400;600;700&display=swap"
         rel="stylesheet">
-    <script src="https://accounts.google.com/gsi/client" async defer></script>
     <style>
         * { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -110,11 +109,7 @@
             padding: 7px 12px; border-radius: 9px; cursor: pointer; white-space: nowrap;
         }
         .auth-btn:hover { background: rgba(180, 83, 9, 0.75); }
-        /* Standard Google Sign In button (renderButton — required for
-           reliability; prompt() alone is suppressed after sign-out).
-           No custom wrapper: plain Google look. */
-        #g_id_signin, #g_id_signin_body { min-height: 0; }
-        #g_id_signin:empty, #g_id_signin_body:empty { display: none; }
+        /* Legacy redirect Sign In button, styled like the header auth buttons. */
         /* Standalone popup tab (body.popup): pop-out is hidden (already here).
            Header owns Sign In there, so the inline duplicate stays hidden. */
         body.popup #popoutBtn { display: none; }
@@ -450,9 +445,9 @@
                 <span class="media-header-subtitle">Photo · Audio · Video</span>
             </div>
             <div class="media-header-actions">
-                <!-- Gallery owns its auth (broker flow). Standard Google
-                     button; authBtn signs out. -->
-                <div id="g_id_signin"></div>
+                <!-- Gallery owns its auth (broker flow). Redirect Sign In;
+                     authBtn signs out. -->
+                <button type="button" class="auth-btn" id="signInBtn">Sign In</button>
                 <button type="button" class="auth-btn" id="authBtn" style="display:none">Sign Out</button>
                 <!-- Docked panel: pop out into a standalone full tab. -->
                 <button type="button" class="icon-btn" id="popoutBtn" title="Open in New Tab">↗</button>
@@ -460,10 +455,10 @@
         </div>
 
         <div class="media-body">
-            <!-- Standard Google Sign In in both modes (header above is
-                 hidden when docked, so this inline one is the click target
-                 there). Hidden once signed in. -->
-            <div id="signinRow" style="display:flex;justify-content:center"><div id="g_id_signin_body"></div></div>
+            <!-- Legacy redirect Sign In in both modes (header hidden when
+                 docked, so this inline one is the click target there).
+                 Hidden once signed in. -->
+            <div id="signinRow" style="display:flex;justify-content:center"><button type="button" class="auth-btn" id="signInBtnBody">Sign In</button></div>
             <!-- Single-row toolbar: Viewer/Browse + Prev/Pause/Next share one strip. -->
             <div class="media-toolbar" role="toolbar" aria-label="Gallery controls">
                 <div class="view-toggle" role="tablist" aria-label="Gallery view">

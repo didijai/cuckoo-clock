@@ -442,6 +442,18 @@ const backupSettingsBtn = document.getElementById('backupSettingsBtn');
 const restoreSettingsBtn = document.getElementById('restoreSettingsBtn');
 const backupStatus = document.getElementById('backupStatus');
 
+// Apps Script caps each Script Property value at 9 KB. The cloud backup is
+// stored as one JSON string, so check its UTF-8 size before calling the
+// server (the server-side error alone would be ambiguous to the user).
+const CLOUD_SETTINGS_MAX_BYTES = 9 * 1024;
+function utf8ByteLength(value) {
+    if (typeof TextEncoder !== 'undefined') {
+        try { return new TextEncoder().encode(value).length; } catch (err) {}
+    }
+    try { return new Blob([value]).size; } catch (err) {}
+    return unescape(encodeURIComponent(value)).length;
+}
+
 // Modal Elements
 const controlModal = document.getElementById('controlModal');
 const openSettingsBtn = document.getElementById('openSettingsBtn');
@@ -489,6 +501,13 @@ async function backupSettingsToCloud() {
     try {
         saveSettings();
         const settings = loadSettings();
+        const payloadBytes = utf8ByteLength(JSON.stringify(settings));
+        if (payloadBytes > CLOUD_SETTINGS_MAX_BYTES) {
+            if (backupStatus) backupStatus.textContent =
+                'Backup too large: ' + payloadBytes.toLocaleString() + ' / ' +
+                CLOUD_SETTINGS_MAX_BYTES.toLocaleString() + ' bytes. Remove bus shortcuts or shorten labels/URLs.';
+            return;
+        }
         const data = await scriptApi({ action: 'backupSettings', session: sess, settings: settings });
         if (data && data.error) {
             if (backupStatus) backupStatus.textContent = 'Backup failed: ' + data.error;
